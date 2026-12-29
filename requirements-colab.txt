@@ -1,0 +1,4 @@
+# Added on top of the PyTorch that Colab already provides. Tested together on 2026-12-30.
+transformers==5.5.4
+peft==0.22.0
+accelerate==1.16.0

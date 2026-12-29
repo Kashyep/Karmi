@@ -1,0 +1,3 @@
+# Enough to build invoices, run the checks and score results. No GPU needed.
+pillow==12.3.0
+pytest>=8
