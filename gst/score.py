@@ -13,7 +13,7 @@ from collections import Counter
 from math import comb
 from pathlib import Path
 
-from gst.checks import check_invoice, number
+from gst.checks import check_invoice, iso_date, number
 
 NUMBERS = {
     "taxable_total", "cgst", "sgst", "igst", "round_off", "grand_total",
@@ -29,6 +29,14 @@ def parse(output: str) -> object:
         return json.loads(body)
     except json.JSONDecodeError:
         return None
+
+
+def read_answer(output: str) -> object:
+    """The model's answer with its printed date converted. Use this, not parse(), for checks."""
+    answer = parse(output)
+    if isinstance(answer, dict) and answer.get("invoice_date"):
+        answer["invoice_date"] = iso_date(answer["invoice_date"])
+    return answer
 
 
 def same(name: str, got: object, want: object) -> bool:
@@ -60,12 +68,14 @@ def read_jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
-def evaluate(predictions: Path, answers: Path) -> dict[str, tuple[list[str], list[str]]]:
+def evaluate(
+    predictions: Path, answers: Path, key: str = "output"
+) -> dict[str, tuple[list[str], list[str]]]:
     """Map each image to (wrong fields, broken rules). A missing prediction counts as wrong."""
-    outputs = {row["image"]: row["output"] for row in read_jsonl(predictions)}
+    outputs = {row["image"]: row.get(key, row["output"]) for row in read_jsonl(predictions)}
     result = {}
     for row in read_jsonl(answers):
-        got = parse(outputs.get(row["image"], ""))
+        got = read_answer(outputs.get(row["image"], ""))
         result[row["image"]] = (wrong_fields(got, row["answer"]), check_invoice(got))
     return result
 
@@ -89,6 +99,43 @@ def report(name: str, result: dict[str, tuple[list[str], list[str]]], answers: P
     print("  most common mistakes: " + str(mistakes.most_common(8)))
 
 
+def report_retry(predictions: Path, answers: Path) -> None:
+    """Show what the second, larger read changed. Prints nothing if there was none."""
+    retried = [row["image"] for row in read_jsonl(predictions) if "first_output" in row]
+    if not retried:
+        return
+    final = evaluate(predictions, answers)
+    first = evaluate(predictions, answers, "first_output")
+    accepted = [image for image in retried if not final[image][1]]
+    wrong = [image for image in accepted if final[image][0]]
+    print(f"  correct on the first read  {sum(not w for w, _ in first.values())}")
+    print(f"  read a second time         {len(retried)}")
+    print(f"  second read accepted       {len(accepted)}, of which wrong: {len(wrong)}  {wrong}")
+
+
+def print_mistakes(predictions: Path, answers: Path) -> None:
+    """List what the model wrote beside the right answer."""
+    outputs = {row["image"]: row["output"] for row in read_jsonl(predictions)}
+    for row in read_jsonl(answers):
+        got, want = read_answer(outputs.get(row["image"], "")), row["answer"]
+        if not (wrong := wrong_fields(got, want)):
+            continue
+        print(row["image"], row["layout"], "scanned" if row["scanned"] else "clean", wrong)
+        if not isinstance(got, dict):
+            continue
+        for k in want:
+            if k != "line_items" and not same(k, got.get(k), want[k]):
+                print(f"    {k} | got {got.get(k)!r} | want {want[k]!r}")
+        if "number of lines" in wrong:
+            continue
+        for line, truth in zip(got.get("line_items") or [], want["line_items"], strict=False):
+            line = line if isinstance(line, dict) else {}
+            for k in truth:
+                if not same(k, line.get(k), truth[k]):
+                    name = truth["description"]
+                    print(f"    {name}: {k} | got {line.get(k)!r} | want {truth[k]!r}")
+
+
 def chance_of_luck(better: int, worse: int) -> float:
     """Two-sided exact sign test on the invoices where the two models disagree."""
     n = better + worse
@@ -101,12 +148,17 @@ if __name__ == "__main__":
     parser.add_argument("predictions", type=Path)
     parser.add_argument("challenger", type=Path, nargs="?")
     parser.add_argument("--answers", type=Path, default=Path("data/test/answers.jsonl"))
+    parser.add_argument("--mistakes", action="store_true", help="list every wrong field")
     args = parser.parse_args()
     base = evaluate(args.predictions, args.answers)
     report(args.predictions.stem, base, args.answers)
+    report_retry(args.predictions, args.answers)
+    if args.mistakes:
+        print_mistakes(args.predictions, args.answers)
     if args.challenger:
         new = evaluate(args.challenger, args.answers)
         report(args.challenger.stem, new, args.answers)
+        report_retry(args.challenger, args.answers)
         better = sum(bool(base[i][0]) and not new[i][0] for i in base)
         worse = sum(not base[i][0] and bool(new[i][0]) for i in base)
         luck = chance_of_luck(better, worse)

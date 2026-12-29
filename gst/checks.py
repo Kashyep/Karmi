@@ -5,12 +5,22 @@ description, date or invoice number that is still plausible.
 """
 
 import re
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 GSTIN = re.compile(r"\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]")
 CENT = Decimal("0.01")
+# Indian invoices print the day first, so month-first is never tried.
+DATE_FORMATS = (
+    "%Y-%m-%d",
+    "%d/%m/%Y",
+    "%d/%m/%y",
+    "%d/%b/%Y",
+    "%d/%b/%y",
+    "%d/%B/%Y",
+    "%d/%B/%y",
+)
 
 REQUIRED = (
     "seller_name",
@@ -39,6 +49,20 @@ def gstin_ok(value: object) -> bool:
         and GSTIN.fullmatch(value) is not None
         and gstin_check_char(value[:14]) == value[14]
     )
+
+
+def iso_date(printed: object) -> object:
+    """Turn a printed date into YYYY-MM-DD. An unreadable one is returned unchanged."""
+    text = str(printed).strip()
+    # 03-01-2026, 03.01.2026 and 03 Jan 2026 all become the 03/01/2026 style.
+    slashed = re.sub(r"[-./,\s]+", "/", text)
+    for pattern in DATE_FORMATS:
+        try:
+            day = datetime.strptime(text if pattern[1] == "Y" else slashed, pattern)
+            return day.date().isoformat()
+        except ValueError:
+            continue
+    return printed
 
 
 def number(value: object) -> Decimal | None:

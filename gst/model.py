@@ -8,13 +8,16 @@
 import argparse
 import json
 import time
+from datetime import date
 from pathlib import Path
 
 import torch
 from PIL import Image
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
-from gst.score import read_jsonl
+from gst.checks import check_invoice
+from gst.invoices import LAYOUTS
+from gst.score import read_answer, read_jsonl
 
 MODEL = "numind/NuExtract3"
 REVISION = "c99dc8f5641b866aa0192b6ea78f84bf9f3535f1"
@@ -25,7 +28,7 @@ TEMPLATE = json.dumps(
         "buyer_name": "verbatim-string",
         "buyer_gstin": "verbatim-string",
         "invoice_number": "verbatim-string",
-        "invoice_date": "date",
+        "invoice_date": "verbatim-string",
         "line_items": [
             {
                 "description": "verbatim-string",
@@ -46,7 +49,8 @@ TEMPLATE = json.dumps(
     indent=4,
 )
 INSTRUCTIONS = (
-    "Dates on the invoice are day first. tax_rate is the GST percentage without the % sign. "
+    "Copy invoice_date exactly as printed; do not reformat it. "
+    "tax_rate is the GST percentage without the % sign. "
     "cgst, sgst, igst and round_off are rupee amounts; use null for any that is not printed."
 )
 
@@ -78,8 +82,27 @@ def load_model():
     )
 
 
-def run(model, processor, data: Path, out: Path, limit: int | None) -> None:
-    """Predict every image. Safe to stop and restart: finished images are skipped."""
+def read_image(model, processor, image: Image.Image) -> str:
+    inputs = encode(processor, image).to(model.device)
+    with torch.inference_mode():
+        tokens = model.generate(**inputs, max_new_tokens=2048, do_sample=False)
+    reply = tokens[0, inputs["input_ids"].shape[1] :]
+    return processor.decode(reply, skip_special_tokens=True).strip()
+
+
+def run(
+    model,
+    processor,
+    data: Path,
+    out: Path,
+    limit: int | None,
+    retry_scale: float | None = None,
+) -> None:
+    """Predict every image. Safe to stop and restart: finished images are skipped.
+
+    With retry_scale, an answer that fails the checks is read once more from an enlarged
+    image. The second answer is used only if it passes every check.
+    """
     out.parent.mkdir(parents=True, exist_ok=True)
     done = {row["image"] for row in read_jsonl(out)} if out.exists() else set()
     rows = [r for r in read_jsonl(data / "answers.jsonl")[:limit] if r["image"] not in done]
@@ -88,13 +111,19 @@ def run(model, processor, data: Path, out: Path, limit: int | None) -> None:
         for count, row in enumerate(rows, 1):
             start = time.perf_counter()
             image = Image.open(data / row["image"]).convert("RGB")
-            inputs = encode(processor, image).to(model.device)
-            with torch.inference_mode():
-                tokens = model.generate(**inputs, max_new_tokens=2048, do_sample=False)
-            reply = tokens[0, inputs["input_ids"].shape[1] :]
-            output = processor.decode(reply, skip_special_tokens=True).strip()
-            seconds = round(time.perf_counter() - start, 2)
-            record = {"image": row["image"], "output": output, "seconds": seconds}
+            output = read_image(model, processor, image)
+            record = {"image": row["image"], "output": output}
+            if retry_scale and check_invoice(read_answer(output)):
+                size = (
+                    round(image.width * retry_scale),
+                    round(image.height * retry_scale),
+                )
+                larger = image.resize(size, Image.Resampling.LANCZOS)
+                second = read_image(model, processor, larger)
+                record |= {"first_output": output, "second_output": second}
+                if not check_invoice(read_answer(second)):
+                    record["output"] = second
+            seconds = record["seconds"] = round(time.perf_counter() - start, 2)
             sink.write(json.dumps(record) + "\n")
             sink.flush()
             print(f"{count}/{len(rows)} {row['image']} {seconds}s", flush=True)
@@ -113,7 +142,10 @@ class Invoices(torch.utils.data.Dataset):
         row = self.rows[index]
         image = Image.open(self.data / row["image"]).convert("RGB")
         prompt = encode(self.processor, image)["input_ids"]
-        full = encode(self.processor, image, json.dumps(row["answer"], ensure_ascii=False))
+        # The prompt asks for the date as printed, so teach that and not the ISO date.
+        day = date.fromisoformat(row["answer"]["invoice_date"])
+        answer = row["answer"] | {"invoice_date": day.strftime(LAYOUTS[row["layout"]]["date"])}
+        full = encode(self.processor, image, json.dumps(answer, ensure_ascii=False))
         length = prompt.shape[1]
         if not torch.equal(full["input_ids"][:, :length], prompt):
             raise ValueError("the training prompt differs from the prompt used by run()")
@@ -185,6 +217,11 @@ def main() -> None:
     run_args.add_argument("--out", type=Path, required=True)
     run_args.add_argument("--adapter", type=Path)
     run_args.add_argument("--limit", type=int)
+    run_args.add_argument(
+        "--retry-scale",
+        type=float,
+        help="reread failed invoices enlarged this much, e.g. 1.5",
+    )
     train_args = commands.add_parser("train")
     train_args.add_argument("--data", type=Path, required=True)
     train_args.add_argument("--out", type=Path, required=True)
@@ -203,7 +240,7 @@ def main() -> None:
         from peft import PeftModel
 
         model = PeftModel.from_pretrained(model, str(args.adapter))
-    run(model, processor, args.data, args.out, args.limit)
+    run(model, processor, args.data, args.out, args.limit, args.retry_scale)
 
 
 if __name__ == "__main__":

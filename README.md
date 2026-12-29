@@ -9,9 +9,20 @@ It runs on Google Colab. The Karmi app and its deployment live in a different re
 
 1. [`notebooks/01_baseline.ipynb`](https://colab.research.google.com/github/Kashyep/Karmi/blob/main/notebooks/01_baseline.ipynb): test NuExtract3 as released.
 2. Read the score. If it is good enough, stop.
-3. [`notebooks/02_train.ipynb`](https://colab.research.google.com/github/Kashyep/Karmi/blob/main/notebooks/02_train.ipynb): train an adapter, then compare on the same test set.
+3. [`notebooks/03_retry.ipynb`](https://colab.research.google.com/github/Kashyep/Karmi/blob/main/notebooks/03_retry.ipynb): test the date fix and the larger second read on 100 new invoices.
+4. Only if the same mistakes remain, [`notebooks/02_train.ipynb`](https://colab.research.google.com/github/Kashyep/Karmi/blob/main/notebooks/02_train.ipynb): train an adapter, then compare on those 100 invoices.
 
 Results and adapters are saved to `karmi-runs` in your Google Drive.
+
+## Results
+
+| Run | Test set | Fully correct | Flagged | Wrong but passed checks |
+|---|---|---|---|---|
+| NuExtract3 as released | `data/test` | 83 | 16 | 1 |
+
+13 of the 17 wrong invoices had the same mistake: `854449` read as `8544449`. The one that
+passed the checks had its day and month swapped. The prompt now asks for the date as printed
+and `gst/checks.py` converts it, day first.
 
 ## What is here
 
@@ -21,7 +32,8 @@ Results and adapters are saved to `karmi-runs` in your Google Drive.
 | `gst/checks.py` | GSTIN checksum, line totals, tax and grand total rules |
 | `gst/score.py` | Scores one set of answers, or compares two |
 | `gst/model.py` | Runs and trains NuExtract3 (needs a GPU) |
-| `data/test/` | The fixed set of 100 test invoices. Never train on it |
+| `data/test/` | The first 100 test invoices. Never train on them |
+| `data/test2/` | 100 different test invoices, made by notebooks 2 and 3 (not in git) |
 
 ## On your own computer
 

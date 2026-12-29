@@ -29,9 +29,10 @@ STATES = {
     "36": "Telangana",
 }
 
-# Test and training invoices share no company, product or (for "ledger") layout.
+# The splits share no company, product or (for "ledger") layout.
 COMPANIES = {
     "test": ["Example Banyan", "Sample Kaveri", "Demo Saffron", "Mock Peacock", "Test Monsoon"],
+    "test2": ["Example Cedar", "Sample Narmada", "Demo Marigold", "Mock Falcon", "Test Nilgiri"],
     "train": [
         "Example Lotus", "Sample Neem", "Demo Indigo", "Mock Mango", "Test Himadri",
         "Example Tulsi", "Sample Jasmine", "Demo Coral", "Mock Sandal", "Test Ganga",
@@ -44,6 +45,15 @@ ITEMS = {
         ("Steel almirah two door", "940310", 18), ("Cotton bedsheet double", "6304", 5),
         ("Ball pen blue pack of 10", "9608", 18), ("Copper wire 2.5 sqmm 90 m", "854449", 18),
         ("Aerated drink 24 cans", "22021010", 40), ("Hand soap 100 g carton", "3401", 5),
+    ],
+    # Mostly codes with repeated digits, which the first test showed are the hard ones.
+    "test2": [
+        ("Armoured cable 4 core 50 m", "854449", 18), ("Cable with connectors", "854442", 18),
+        ("Flexible cable 3 core 90 m", "85444999", 18), ("Face cream 50 g", "33049990", 18),
+        ("Mineral water 1 L case", "22011010", 5), ("Jaggery powder 1 kg", "17019990", 5),
+        ("Wooden office desk", "940330", 18), ("Office printer 3 in 1", "84433100", 18),
+        ("Car tyre 15 inch", "401110", 18), ("Biscuits family pack", "19053100", 5),
+        ("Leather shoes", "6403", 18), ("Laptop 14 inch", "8471", 18),
     ],
     "train": [
         ("LED bulb 9 W", "8539", 18), ("Office chair mesh back", "940130", 18),
@@ -78,7 +88,11 @@ LAYOUTS = {
         "labels": ("Document No", "Document Date", "Consignee", "Assessable Value", "Total Due"),
     },
 }  # fmt: skip
-SPLIT_LAYOUTS = {"test": list(LAYOUTS), "train": ["classic", "modern", "compact"]}
+SPLIT_LAYOUTS = {
+    "test": list(LAYOUTS),
+    "test2": list(LAYOUTS),
+    "train": ["classic", "modern", "compact"],
+}
 HEADINGS = {
     "desc": "Description", "hsn": "HSN", "qty": "Qty", "price": "Rate (Rs)",
     "rate": "GST %", "value": "Amount (Rs)",
@@ -248,7 +262,7 @@ def make_split(split: str, count: int, out: Path, seed: int) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--split", choices=["test", "train"], required=True)
+    parser.add_argument("--split", choices=list(ITEMS), required=True)
     parser.add_argument("--count", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=1)
